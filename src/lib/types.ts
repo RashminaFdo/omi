@@ -167,6 +167,7 @@ export interface UserPreferences {
   language: Language;
   soundEnabled: boolean;
   volume: number; // 0..1
+  keepScreenAwake: boolean;
   animationSpeed: AnimationSpeed;
   feltTheme: FeltTheme;
   cardBack: CardBackDesign;

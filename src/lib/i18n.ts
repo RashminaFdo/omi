@@ -121,6 +121,8 @@ export interface I18nDict {
   languageLabel: string;
   soundEffects: string;
   masterVolume: string;
+  keepScreenAwake: string;
+  keepScreenAwakeDesc: string;
   animationSpeed: string;
   speedNormal: string;
   speedFast: string;
@@ -279,6 +281,8 @@ const en: I18nDict = {
   languageLabel: "Language / භාෂාව",
   soundEffects: "Sound Effects",
   masterVolume: "Master Volume",
+  keepScreenAwake: "Keep Screen Awake",
+  keepScreenAwakeDesc: "Prevents your phone screen from dimming during matches",
   animationSpeed: "Animation Speed",
   speedNormal: "Normal",
   speedFast: "Fast",
@@ -496,6 +500,8 @@ const si: I18nDict = {
   languageLabel: "භාෂාව / Language",
   soundEffects: "ශබ්ද",
   masterVolume: "ශබ්ද ප්‍රමාණය",
+  keepScreenAwake: "තිරය නිවෙන්නේ නැතුව තියන්න",
+  keepScreenAwakeDesc: "සෙල්ලම් කරද්දී ෆෝන් එකේ තිරය අඳුරු වීම වළක්වයි",
   animationSpeed: "වේගය",
   speedNormal: "සාමාන්‍ය",
   speedFast: "වේගවත්",

@@ -25,6 +25,7 @@ const DEFAULT_PREFS: UserPreferences = {
   language: "en",
   soundEnabled: true,
   volume: 0.7,
+  keepScreenAwake: true,
   animationSpeed: "normal",
   feltTheme: "emerald",
   cardBack: "crimson",
@@ -105,6 +106,7 @@ interface SettingsContextValue {
   toggleLanguage: () => void;
   setSoundEnabled: (enabled: boolean) => void;
   setVolume: (vol: number) => void;
+  setKeepScreenAwake: (awake: boolean) => void;
   setAnimationSpeed: (speed: AnimationSpeed) => void;
   setFeltTheme: (theme: FeltTheme) => void;
   setCardBack: (back: CardBackDesign) => void;
@@ -136,6 +138,50 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     soundEngine.configure(prefs.soundEnabled, prefs.volume);
   }, [prefs.soundEnabled, prefs.volume]);
 
+  // Keep Screen Awake via Screen Wake Lock API (auto re-acquires when returning to tab on mobile!)
+  useEffect(() => {
+    if (
+      !prefs.keepScreenAwake ||
+      typeof navigator === "undefined" ||
+      !("wakeLock" in navigator)
+    ) {
+      return;
+    }
+
+    let active = true;
+    let sentinel: WakeLockSentinel | null = null;
+
+    const requestLock = async () => {
+      if (!active || document.visibilityState !== "visible") return;
+      try {
+        sentinel = await navigator.wakeLock.request("screen");
+        sentinel.addEventListener("release", () => {
+          sentinel = null;
+        });
+      } catch {
+        // Ignore if battery saver / unsupported / tab backgrounded
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !sentinel) {
+        requestLock();
+      }
+    };
+
+    requestLock();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (sentinel) {
+        sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [prefs.keepScreenAwake]);
+
   const setLanguage = useCallback(
     (language: Language) => writePrefs((p) => ({ ...p, language })),
     []
@@ -154,6 +200,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
   const setVolume = useCallback(
     (volume: number) => writePrefs((p) => ({ ...p, volume })),
+    []
+  );
+  const setKeepScreenAwake = useCallback(
+    (keepScreenAwake: boolean) =>
+      writePrefs((p) => ({ ...p, keepScreenAwake })),
     []
   );
   const setAnimationSpeed = useCallback(
@@ -185,6 +236,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleLanguage,
       setSoundEnabled,
       setVolume,
+      setKeepScreenAwake,
       setAnimationSpeed,
       setFeltTheme,
       setCardBack,
@@ -202,6 +254,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleLanguage,
       setSoundEnabled,
       setVolume,
+      setKeepScreenAwake,
       setAnimationSpeed,
       setFeltTheme,
       setCardBack,

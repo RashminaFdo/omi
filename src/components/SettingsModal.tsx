@@ -2,7 +2,16 @@
 
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Volume2, VolumeX, X, Zap, Globe, Palette, Layers } from "lucide-react";
+import {
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+  Globe,
+  Palette,
+  Layers,
+  Sun,
+} from "lucide-react";
 import { useSettings } from "@/lib/settings";
 import { soundEngine } from "@/lib/sound";
 import type { CardBackDesign, FeltTheme } from "@/lib/types";
@@ -17,6 +26,7 @@ export function SettingsModal() {
     setLanguage,
     setSoundEnabled,
     setVolume,
+    setKeepScreenAwake,
     setAnimationSpeed,
     setFeltTheme,
     setCardBack,
@@ -170,6 +180,44 @@ export function SettingsModal() {
                     className="h-11 w-full accent-amber-400 cursor-pointer disabled:opacity-40"
                   />
                 </div>
+              </div>
+
+              {/* Keep Screen Awake (Mobile & Desktop Wake Lock) */}
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Sun
+                      className={`w-4 h-4 shrink-0 ${
+                        prefs.keepScreenAwake
+                          ? "text-amber-300"
+                          : "text-white/45"
+                      }`}
+                    />
+                    {dict.keepScreenAwake}
+                  </span>
+                  <p className="text-[11px] text-white/55 mt-0.5 leading-snug">
+                    {dict.keepScreenAwakeDesc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.keepScreenAwake}
+                  aria-label={dict.keepScreenAwake}
+                  onClick={() => {
+                    setKeepScreenAwake(!prefs.keepScreenAwake);
+                    soundEngine.playClick();
+                  }}
+                  className={`relative shrink-0 w-12 h-6 rounded-full transition-colors ${
+                    prefs.keepScreenAwake ? "bg-emerald-500" : "bg-white/20"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      prefs.keepScreenAwake ? "translate-x-6" : "translate-x-0"
+                    }`}
+                  />
+                </button>
               </div>
 
               {/* Animation Speed */}
