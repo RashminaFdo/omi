@@ -14,6 +14,8 @@ import {
   chooseBotCard,
   chooseBotTrumpDecision,
   chooseBotTrumpSuit,
+  getTeam,
+  pickBotChatReaction,
 } from "@/lib/omiEngine";
 import {
   activateBotTakeover,
@@ -28,6 +30,7 @@ import {
   leaveLobbySeat,
   normalizeCode,
   OFFLINE_TAKEOVER_MS,
+  sendTableEmote,
   submitBlindTrumpCard,
   submitCardPlay,
   submitTrumpChoice,
@@ -309,9 +312,34 @@ export default function RoomPage({
           hand,
           game.currentTrick,
           game.trumpSuit,
-          actingSeatForBot
+          actingSeatForBot,
+          game.trickNumber
         );
-        submitCardPlay(code, actingSeatForBot, card.id).catch(() => {});
+        const ledSuit =
+          game.currentTrick.length > 0 ? game.currentTrick[0].card.suit : null;
+        const isCut =
+          ledSuit !== null &&
+          ledSuit !== game.trumpSuit &&
+          card.suit === game.trumpSuit;
+        const botTeam = getTeam(actingSeatForBot);
+        const oppTeam = botTeam === "A" ? "B" : "A";
+        const reaction = pickBotChatReaction({
+          playedCard: card,
+          isCut,
+          handAfterPlay: hand.filter((c) => c.id !== card.id),
+          trumpSuit: game.trumpSuit,
+          trickNumber: game.trickNumber,
+          myTeamTricks: game.tricksWon[botTeam],
+          oppTeamTricks: game.tricksWon[oppTeam],
+        });
+
+        submitCardPlay(code, actingSeatForBot, card.id)
+          .then(() => {
+            if (reaction) {
+              sendTableEmote(code, actingSeatForBot, reaction).catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
     }, delay);
 
@@ -356,7 +384,8 @@ export default function RoomPage({
           hand,
           game.currentTrick,
           game.trumpSuit,
-          actingSeatForBot
+          actingSeatForBot,
+          game.trickNumber
         );
         submitCardPlay(code, actingSeatForBot, card.id).catch(() => {});
       }

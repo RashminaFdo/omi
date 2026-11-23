@@ -1,6 +1,7 @@
 import type {
   BlindCardPosition,
   Card,
+  EmoteKey,
   GameState,
   HandResult,
   Rank,
@@ -839,7 +840,8 @@ export function chooseBotCard(
   hand: Card[],
   currentTrick: TrickPlay[],
   trumpSuit: Suit,
-  botSeat: SeatIndex
+  botSeat: SeatIndex,
+  trickNumber = 1
 ): Card {
   const legal = getLegalCards(hand, currentTrick);
   if (legal.length === 1) return legal[0];
@@ -849,46 +851,86 @@ export function chooseBotCard(
   );
   const byRankDesc = [...byRankAsc].reverse();
 
-  // Leading a trick
+  // -------------------------------------------------------------------------
+  // LEADING A TRICK — Hold trumps for suspense & late-game plot twists!
+  // -------------------------------------------------------------------------
   if (!currentTrick || currentTrick.length === 0) {
-    const nonTrumpHigh = byRankDesc.find(
-      (c) => c.suit !== trumpSuit && (c.rank === "A" || c.rank === "K")
-    );
-    if (nonTrumpHigh) return nonTrumpHigh;
+    const nonTrumpsAsc = byRankAsc.filter((c) => c.suit !== trumpSuit);
+    const nonTrumpsDesc = byRankDesc.filter((c) => c.suit !== trumpSuit);
+    const trumpsDesc = byRankDesc.filter((c) => c.suit === trumpSuit);
 
-    const trumps = byRankDesc.filter((c) => c.suit === trumpSuit);
-    if (
-      trumps.length >= 3 &&
-      (trumps[0].rank === "A" || trumps[0].rank === "K")
-    ) {
-      return trumps[0];
+    // Early & mid-game (Tricks 1-5): NEVER lead a trump if we have ANY non-trump!
+    if (nonTrumpsAsc.length > 0 && trickNumber <= 5) {
+      // Group non-trumps by suit to spot singletons/doubletons (sets up future cuts!)
+      const bySuit = new Map<Suit, Card[]>();
+      for (const c of nonTrumpsAsc) {
+        const arr = bySuit.get(c.suit) ?? [];
+        arr.push(c);
+        bySuit.set(c.suit, arr);
+      }
+
+      // 1. In Tricks 1-3, occasionally probe with a low card from a short side suit
+      //    to create a void for a dramatic mid-game Kapanawa cut!
+      if (trickNumber <= 3) {
+        const shortSuitLow = nonTrumpsAsc.find((c) => {
+          const cnt = bySuit.get(c.suit)?.length ?? 0;
+          return cnt <= 2 && RANK_VALUE[c.rank] <= RANK_VALUE["Q"];
+        });
+        if (shortSuitLow && Math.random() < 0.55) {
+          return shortSuitLow;
+        }
+      }
+
+      // 2. Cash a clean non-trump Ace or King
+      const nonTrumpBoss = nonTrumpsDesc.find(
+        (c) => c.rank === "A" || c.rank === "K"
+      );
+      if (nonTrumpBoss) return nonTrumpBoss;
+
+      // 3. Otherwise lead a low/mid non-trump card (keep trumps hidden!)
+      return nonTrumpsAsc[0];
     }
 
-    const nonTrumps = byRankAsc.filter((c) => c.suit !== trumpSuit);
-    if (nonTrumps.length > 0) return nonTrumps[0];
+    // Late game (Tricks 6-8): Cash non-trump Aces first, or unleash saved high trumps for the climax!
+    const lateAce = nonTrumpsDesc.find((c) => c.rank === "A");
+    if (lateAce) return lateAce;
 
+    if (
+      trumpsDesc.length >= 2 &&
+      (trumpsDesc[0].rank === "A" || trumpsDesc[0].rank === "K")
+    ) {
+      return trumpsDesc[0];
+    }
+
+    if (nonTrumpsAsc.length > 0) return nonTrumpsAsc[0];
     return byRankAsc[0];
   }
 
-  // Following or void
+  // -------------------------------------------------------------------------
+  // FOLLOWING SUIT OR VOID
+  // -------------------------------------------------------------------------
   const currentWinner = determineTrickWinner(currentTrick, trumpSuit);
   const partnerSeat = getPartnerSeat(botSeat);
   const partnerWinning = currentWinner.seat === partnerSeat;
   const isLastToPlay = currentTrick.length === 3;
+  const ledSuit = currentTrick[0].card.suit;
+  const isVoidInLedSuit = !hand.some((c) => c.suit === ledSuit);
 
   const partnerLikelySafe =
     partnerWinning &&
     (isLastToPlay ||
       (currentWinner.card.suit === trumpSuit &&
-        RANK_VALUE[currentWinner.card.rank] >= RANK_VALUE["K"]) ||
-      (currentWinner.card.suit === currentTrick[0].card.suit &&
-        currentWinner.card.rank === "A"));
+        RANK_VALUE[currentWinner.card.rank] >= RANK_VALUE["Q"]) ||
+      (currentWinner.card.suit === ledSuit &&
+        RANK_VALUE[currentWinner.card.rank] >= RANK_VALUE["K"]));
 
   if (partnerLikelySafe) {
+    // Partner has it covered — save trumps and dump lowest non-trump!
     const nonTrumps = byRankAsc.filter((c) => c.suit !== trumpSuit);
     return nonTrumps.length > 0 ? nonTrumps[0] : byRankAsc[0];
   }
 
+  // Find legal cards that beat the current winning play
   const winningCandidates = byRankAsc.filter((card) => {
     const simulated: TrickPlay[] = [
       ...currentTrick,
@@ -898,6 +940,7 @@ export function chooseBotCard(
   });
 
   if (winningCandidates.length > 0) {
+    // Prefer winning in the led suit without spending trumps
     const nonTrumpWinners = winningCandidates.filter(
       (c) => c.suit !== trumpSuit
     );
@@ -906,9 +949,94 @@ export function chooseBotCard(
         ? nonTrumpWinners[0]
         : nonTrumpWinners[nonTrumpWinners.length - 1];
     }
+
+    // Void in led suit & considering a Trump Cut (Kapanawa!):
+    // In Tricks 1-2, don't burn a lone Ace/King of trumps on a tiny low-card trick — save it for a plot twist!
+    if (isVoidInLedSuit && trickNumber <= 2) {
+      const cheapestCut = winningCandidates[0];
+      const tableHasHighCard = currentTrick.some(
+        (p) => RANK_VALUE[p.card.rank] >= RANK_VALUE["Q"]
+      );
+      const nonTrumps = byRankAsc.filter((c) => c.suit !== trumpSuit);
+      if (
+        !tableHasHighCard &&
+        RANK_VALUE[cheapestCut.rank] >= RANK_VALUE["K"] &&
+        nonTrumps.length > 0
+      ) {
+        return nonTrumps[0];
+      }
+    }
+
+    // Spring the cut with the cheapest winning trump card!
     return winningCandidates[0];
   }
 
+  // Cannot win trick: duck with lowest non-trump card (never waste a trump!)
   const nonTrumps = byRankAsc.filter((c) => c.suit !== trumpSuit);
   return nonTrumps.length > 0 ? nonTrumps[0] : byRankAsc[0];
+}
+
+/**
+ * Picks an expressive, contextual text chat message (NEVER memes) for an AI bot
+ * to make solo/partial-bot tables feel lively like a real Sri Lankan Omi game.
+ */
+export function pickBotChatReaction(params: {
+  playedCard: Card;
+  isCut: boolean;
+  handAfterPlay: Card[];
+  trumpSuit: Suit;
+  trickNumber: number;
+  myTeamTricks: number;
+  oppTeamTricks: number;
+}): EmoteKey | null {
+  const {
+    playedCard,
+    isCut,
+    handAfterPlay,
+    trumpSuit,
+    trickNumber,
+    myTeamTricks,
+    oppTeamTricks,
+  } = params;
+
+  // Dramatic trump cut (Kapanawa!) -> high chance to banter
+  if (isCut && Math.random() < 0.65) {
+    const pool: EmoteKey[] = ["niceCut", "haha", "bigBrain"];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  // Dropping an Ace -> fun callout
+  if (playedCard.rank === "A" && Math.random() < 0.42) {
+    return Math.random() < 0.7 ? "aceComing" : "trustMe";
+  }
+
+  // Sweep brewing (5-0 or 6-0)
+  if (myTeamTricks >= 5 && oppTeamTricks === 0 && Math.random() < 0.55) {
+    return "kapothiIncoming";
+  }
+
+  // Tense 3-3 or 4-3 late game
+  if (trickNumber >= 6 && myTeamTricks === oppTeamTricks && Math.random() < 0.35) {
+    return Math.random() < 0.5 ? "seporu" : "danger";
+  }
+
+  // Bot just ran out of trumps mid-to-late hand
+  const trumpsLeft = handAfterPlay.filter((c) => c.suit === trumpSuit).length;
+  if (
+    playedCard.suit === trumpSuit &&
+    trumpsLeft === 0 &&
+    trickNumber >= 4 &&
+    trickNumber <= 7 &&
+    Math.random() < 0.35
+  ) {
+    return "noTrumps";
+  }
+
+  // Occasional casual table banter (~10% on normal plays)
+  if (Math.random() < 0.1) {
+    const casual: EmoteKey[] = ["wellPlayed", "trustMe", "bigBrain", "goodGame"];
+    return casual[Math.floor(Math.random() * casual.length)];
+  }
+
+  return null;
 }
