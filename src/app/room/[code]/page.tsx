@@ -70,7 +70,9 @@ export default function RoomPage({
   const voiceSessionRef = useRef<VoiceChatSession | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<"toggle" | "ptt">("toggle");
   const [voicePeerCount, setVoicePeerCount] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const recordedMatchKeyRef = useRef<string>("");
 
   // 0. Preload all 6 meme videos into local browser memory Blob URLs for instant 0ms playback!
@@ -504,6 +506,7 @@ export default function RoomPage({
 
   const handleToggleVoice = async () => {
     if (!uid || !room) return;
+    setVoiceError(null);
     if (voiceActive) {
       voiceSessionRef.current?.stop();
       voiceSessionRef.current = null;
@@ -517,18 +520,18 @@ export default function RoomPage({
       setVoicePeerCount(peerUids.length);
     });
     voiceSessionRef.current = session;
-    const peerUids = ([0, 1, 2, 3] as SeatIndex[])
-      .map((s) => room.seats[String(s)])
-      .filter((p): p is NonNullable<typeof p> => Boolean(p && !p.isBot && p.online))
-      .map((p) => p.uid);
 
     try {
-      await session.start(peerUids);
+      const startMuted = voiceMode === "ptt";
+      await session.start(startMuted);
       setVoiceActive(true);
-      setVoiceMuted(false);
-    } catch {
+      setVoiceMuted(startMuted);
+    } catch (err) {
       voiceSessionRef.current = null;
       setVoiceActive(false);
+      setVoiceError(
+        err instanceof Error ? err.message : "Microphone access denied."
+      );
     }
   };
 
@@ -537,6 +540,54 @@ export default function RoomPage({
     voiceSessionRef.current?.setMuted(nextMuted);
     setVoiceMuted(nextMuted);
   };
+
+  const handleChangeVoiceMode = (mode: "toggle" | "ptt") => {
+    setVoiceMode(mode);
+    if (voiceActive) {
+      const shouldMute = mode === "ptt";
+      voiceSessionRef.current?.setMuted(shouldMute);
+      setVoiceMuted(shouldMute);
+    }
+  };
+
+  const handlePttDown = () => {
+    if (!voiceActive || voiceMode !== "ptt") return;
+    voiceSessionRef.current?.setMuted(false);
+    setVoiceMuted(false);
+  };
+
+  const handlePttUp = () => {
+    if (!voiceActive || voiceMode !== "ptt") return;
+    voiceSessionRef.current?.setMuted(true);
+    setVoiceMuted(true);
+  };
+
+  // Spacebar Push-to-Talk shortcut when in PTT mode (ignored when typing in inputs)
+  useEffect(() => {
+    if (!voiceActive || voiceMode !== "ptt") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      voiceSessionRef.current?.setMuted(false);
+      setVoiceMuted(false);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      voiceSessionRef.current?.setMuted(true);
+      setVoiceMuted(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [voiceActive, voiceMode]);
 
   const handleConfirmInviteName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -584,9 +635,14 @@ export default function RoomPage({
         spectatorCount={spectatorCount}
         voiceActive={voiceActive}
         voiceMuted={voiceMuted}
+        voiceMode={voiceMode}
         voicePeerCount={voicePeerCount}
+        voiceError={voiceError}
         onToggleVoice={mySeat !== null ? handleToggleVoice : undefined}
         onToggleVoiceMute={voiceActive ? handleToggleVoiceMute : undefined}
+        onChangeVoiceMode={voiceActive ? handleChangeVoiceMode : undefined}
+        onPttDown={handlePttDown}
+        onPttUp={handlePttUp}
       />
 
       {!roomLoaded ? (

@@ -27,9 +27,14 @@ interface TopBarProps {
   spectatorCount?: number;
   voiceActive?: boolean;
   voiceMuted?: boolean;
+  voiceMode?: "toggle" | "ptt";
   voicePeerCount?: number;
+  voiceError?: string | null;
   onToggleVoice?: () => void;
   onToggleVoiceMute?: () => void;
+  onChangeVoiceMode?: (mode: "toggle" | "ptt") => void;
+  onPttDown?: () => void;
+  onPttUp?: () => void;
   onLeave?: () => void;
 }
 
@@ -38,9 +43,14 @@ export function TopBar({
   spectatorCount = 0,
   voiceActive = false,
   voiceMuted = false,
+  voiceMode = "toggle",
   voicePeerCount = 0,
+  voiceError = null,
   onToggleVoice,
   onToggleVoiceMute,
+  onChangeVoiceMode,
+  onPttDown,
+  onPttUp,
   onLeave,
 }: TopBarProps) {
   const { prefs, dict, toggleLanguage, setSettingsOpen, setRulesOpen } =
@@ -145,26 +155,68 @@ export function TopBar({
         {/* Live Voice Chat Controls (in room) */}
         {onToggleVoice ? (
           voiceActive ? (
-            <div className="inline-flex items-center rounded-full border border-emerald-400/45 bg-emerald-500/15 p-0.5 gap-0.5">
-              <button
-                type="button"
-                onClick={onToggleVoiceMute}
-                title={voiceMuted ? dict.voiceMuted : dict.voiceLive}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold transition ${
-                  voiceMuted
-                    ? "bg-rose-500/30 text-rose-200"
-                    : "bg-emerald-500/30 text-emerald-100"
-                }`}
-              >
-                {voiceMuted ? (
-                  <MicOff className="w-3.5 h-3.5" />
-                ) : (
-                  <Mic className="w-3.5 h-3.5 animate-pulse" />
-                )}
-                <span className="hidden lg:inline">
-                  {voiceMuted ? dict.voiceMuted : `${dict.voiceLive} (${voicePeerCount + 1})`}
-                </span>
-              </button>
+            <div className="inline-flex items-center rounded-full border border-emerald-400/45 bg-emerald-500/15 p-0.5 gap-0.5 select-none">
+              {/* Toggle vs PTT Mode Switch */}
+              {onChangeVoiceMode ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeVoiceMode(voiceMode === "toggle" ? "ptt" : "toggle")
+                  }
+                  title={
+                    voiceMode === "toggle"
+                      ? "Switch to Push-to-Talk"
+                      : "Switch to Toggle Mic"
+                  }
+                  className="rounded-full bg-white/10 hover:bg-white/20 px-1.5 py-1 text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-amber-200 transition"
+                >
+                  {voiceMode === "toggle" ? "MIC" : "PTT"}
+                </button>
+              ) : null}
+
+              {voiceMode === "ptt" ? (
+                <button
+                  type="button"
+                  onPointerDown={onPttDown}
+                  onPointerUp={onPttUp}
+                  onPointerLeave={onPttUp}
+                  onPointerCancel={onPttUp}
+                  title="Hold to Talk (or hold Spacebar)"
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold touch-none transition ${
+                    !voiceMuted
+                      ? "bg-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(52,211,153,0.7)] scale-105"
+                      : "bg-white/10 text-white/85 hover:bg-white/20"
+                  }`}
+                >
+                  <Mic className={`w-3.5 h-3.5 ${!voiceMuted ? "animate-pulse" : ""}`} />
+                  <span className="hidden sm:inline">
+                    {!voiceMuted ? "Talking..." : "Hold"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onToggleVoiceMute}
+                  title={voiceMuted ? dict.voiceMuted : dict.voiceLive}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold transition ${
+                    voiceMuted
+                      ? "bg-rose-500/30 text-rose-200"
+                      : "bg-emerald-500/30 text-emerald-100"
+                  }`}
+                >
+                  {voiceMuted ? (
+                    <MicOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5 animate-pulse" />
+                  )}
+                  <span className="hidden lg:inline">
+                    {voiceMuted
+                      ? dict.voiceMuted
+                      : `${dict.voiceLive} (${voicePeerCount + 1})`}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onToggleVoice}
@@ -179,11 +231,21 @@ export function TopBar({
             <button
               type="button"
               onClick={onToggleVoice}
-              title={dict.voiceJoin}
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-emerald-200 transition"
+              title={voiceError ?? dict.voiceJoin}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-2.5 py-1.5 text-xs font-bold transition ${
+                voiceError
+                  ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
+                  : "border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200"
+              }`}
             >
-              <Mic className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">{dict.voiceJoin}</span>
+              {voiceError ? (
+                <MicOff className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden lg:inline">
+                {voiceError ? "Mic Blocked" : dict.voiceJoin}
+              </span>
             </button>
           )
         ) : null}
