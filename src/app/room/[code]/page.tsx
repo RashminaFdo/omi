@@ -20,6 +20,7 @@ import {
 import {
   activateBotTakeover,
   attachPresence,
+  attachSpectatorPresence,
   commitBlindTrumpDeal,
   commitTrickAdvance,
   deleteRoom,
@@ -35,10 +36,13 @@ import {
   submitCardPlay,
   submitTrumpChoice,
   subscribeToRoom,
+  syncPublicQueueEntry,
   syncSoloRoomDisconnectCleanup,
 } from "@/lib/roomService";
+import { recordCompletedMatchStats } from "@/lib/playerStats";
 import { useSettings } from "@/lib/settings";
 import { soundEngine } from "@/lib/sound";
+import { VoiceChatSession } from "@/lib/voiceChat";
 import type { RoomData, SeatIndex } from "@/lib/types";
 
 export default function RoomPage({
@@ -61,6 +65,13 @@ export default function RoomPage({
   const [tempName, setTempName] = useState("");
   const [joiningSeat, setJoiningSeat] = useState(false);
   const hasAttemptedAutoJoin = useRef(false);
+
+  // Live Peer-to-Peer Voice Chat state
+  const voiceSessionRef = useRef<VoiceChatSession | null>(null);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voicePeerCount, setVoicePeerCount] = useState(0);
+  const recordedMatchKeyRef = useRef<string>("");
 
   // 0. Preload all 6 meme videos into local browser memory Blob URLs for instant 0ms playback!
   useEffect(() => {
@@ -128,7 +139,8 @@ export default function RoomPage({
         code,
         uid,
         prefs.nickname || mySeatPlayer?.name || "Player",
-        deviceId
+        deviceId,
+        prefs.avatar || "🦁"
       ).catch(() => {});
       return;
     }
@@ -137,7 +149,13 @@ export default function RoomPage({
 
     if (prefs.nickname.trim()) {
       hasAttemptedAutoJoin.current = true;
-      joinOrReconnectSeat(code, uid, prefs.nickname, deviceId).catch(() => {});
+      joinOrReconnectSeat(
+        code,
+        uid,
+        prefs.nickname,
+        deviceId,
+        prefs.avatar || "🦁"
+      ).catch(() => {});
     }
   }, [
     hydrated,
@@ -148,6 +166,7 @@ export default function RoomPage({
     needsReclaim,
     mySeatPlayer?.name,
     prefs.nickname,
+    prefs.avatar,
     code,
     deviceId,
   ]);
@@ -158,6 +177,40 @@ export default function RoomPage({
     if (!roomCodePresent || mySeat === null) return;
     return attachPresence(code, mySeat);
   }, [code, roomCodePresent, mySeat]);
+
+  // 3a. Spectator presence for 5th/6th visitors watching a full or in-progress room
+  const allSeatsFilled = Boolean(
+    room && ([0, 1, 2, 3] as SeatIndex[]).every((s) => Boolean(room.seats[String(s)]))
+  );
+  const isSpectating = Boolean(
+    roomLoaded &&
+      room &&
+      uid &&
+      mySeat === null &&
+      (room.status !== "lobby" || allSeatsFilled)
+  );
+  useEffect(() => {
+    if (!isSpectating || !uid) return;
+    return attachSpectatorPresence(
+      code,
+      uid,
+      prefs.nickname.trim() || "Spectator"
+    );
+  }, [isSpectating, code, uid, prefs.nickname]);
+
+  // 3a2. Host syncs public matchmaking queue entry
+  useEffect(() => {
+    if (!isHost || !room) return;
+    syncPublicQueueEntry(room);
+  }, [isHost, room]);
+
+  // 3a3. Clean up WebRTC voice session on unmount
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+    };
+  }, []);
 
   // 3b. Auto-delete entire room on server disconnect if this player is the sole online human!
   const onlineHumanCount = room
@@ -313,7 +366,12 @@ export default function RoomPage({
           game.currentTrick,
           game.trumpSuit,
           actingSeatForBot,
-          game.trickNumber
+          game.trickNumber,
+          {
+            difficulty: room.settings.botDifficulty,
+            playedCardIds: game.playedCardIds,
+            knownVoidSuits: game.knownVoidSuits,
+          }
         );
         const ledSuit =
           game.currentTrick.length > 0 ? game.currentTrick[0].card.suit : null;
@@ -385,7 +443,12 @@ export default function RoomPage({
           game.currentTrick,
           game.trumpSuit,
           actingSeatForBot,
-          game.trickNumber
+          game.trickNumber,
+          {
+            difficulty: room.settings.botDifficulty,
+            playedCardIds: game.playedCardIds,
+            knownVoidSuits: game.knownVoidSuits,
+          }
         );
         submitCardPlay(code, actingSeatForBot, card.id).catch(() => {});
       }
@@ -414,6 +477,67 @@ export default function RoomPage({
     return () => window.clearTimeout(timer);
   }, [isOrchestrator, room, code]);
 
+  // 11. Record local Personal Career Stats once when match reaches GAME_OVER
+  useEffect(() => {
+    if (!room || !game || game.phase !== "GAME_OVER" || !game.matchWinner || mySeat === null) {
+      return;
+    }
+    const matchKey = `${room.code}:${game.handNumber}:${game.scores.A}-${game.scores.B}`;
+    if (recordedMatchKeyRef.current === matchKey) return;
+    recordedMatchKeyRef.current = matchKey;
+
+    const myTeam = getTeam(mySeat);
+    const wonMatch = game.matchWinner === myTeam;
+    const hadKapothiWin = Boolean(
+      game.lastHandResult?.outcomeType === "KAPOTHI" &&
+        game.lastHandResult.winnerTeam === myTeam
+    );
+    const myStats = game.playerStats?.[String(mySeat)];
+    recordCompletedMatchStats({
+      matchKey,
+      wonMatch,
+      myTricksWon: myStats?.tricksWon ?? 0,
+      myCutsMade: myStats?.cutsMade ?? 0,
+      hadKapothiWin,
+    });
+  }, [room, game, mySeat]);
+
+  const handleToggleVoice = async () => {
+    if (!uid || !room) return;
+    if (voiceActive) {
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+      setVoiceActive(false);
+      setVoiceMuted(false);
+      setVoicePeerCount(0);
+      return;
+    }
+
+    const session = new VoiceChatSession(code, uid, (peerUids) => {
+      setVoicePeerCount(peerUids.length);
+    });
+    voiceSessionRef.current = session;
+    const peerUids = ([0, 1, 2, 3] as SeatIndex[])
+      .map((s) => room.seats[String(s)])
+      .filter((p): p is NonNullable<typeof p> => Boolean(p && !p.isBot && p.online))
+      .map((p) => p.uid);
+
+    try {
+      await session.start(peerUids);
+      setVoiceActive(true);
+      setVoiceMuted(false);
+    } catch {
+      voiceSessionRef.current = null;
+      setVoiceActive(false);
+    }
+  };
+
+  const handleToggleVoiceMute = () => {
+    const nextMuted = !voiceMuted;
+    voiceSessionRef.current?.setMuted(nextMuted);
+    setVoiceMuted(nextMuted);
+  };
+
   const handleConfirmInviteName = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = tempName.trim();
@@ -423,13 +547,21 @@ export default function RoomPage({
       soundEngine.playClick();
       setNickname(clean);
       hasAttemptedAutoJoin.current = true;
-      await joinOrReconnectSeat(code, uid, clean, deviceId);
+      await joinOrReconnectSeat(
+        code,
+        uid,
+        clean,
+        deviceId,
+        prefs.avatar || "🦁"
+      );
     } finally {
       setJoiningSeat(false);
     }
   };
 
   const handleLeave = async () => {
+    voiceSessionRef.current?.stop();
+    voiceSessionRef.current = null;
     if (uid && room) {
       await leaveLobbySeat(code, uid, deviceId).catch(() => {});
     }
@@ -437,12 +569,25 @@ export default function RoomPage({
   };
 
   const handleRoomClosed = () => {
+    voiceSessionRef.current?.stop();
+    voiceSessionRef.current = null;
     router.push("/");
   };
 
+  const spectatorCount = Object.keys(room?.spectators ?? {}).length;
+
   return (
     <TableBackdrop lockViewport>
-      <TopBar roomCode={code} onLeave={handleLeave} />
+      <TopBar
+        roomCode={code}
+        onLeave={handleLeave}
+        spectatorCount={spectatorCount}
+        voiceActive={voiceActive}
+        voiceMuted={voiceMuted}
+        voicePeerCount={voicePeerCount}
+        onToggleVoice={mySeat !== null ? handleToggleVoice : undefined}
+        onToggleVoiceMute={voiceActive ? handleToggleVoiceMute : undefined}
+      />
 
       {!roomLoaded ? (
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 text-amber-200">

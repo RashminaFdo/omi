@@ -16,23 +16,37 @@ export type KapothiLabel = "kapothi" | "basthe";
 
 export type TurnTimerOption = 0 | 15 | 30 | 45;
 
+export type TargetScoreOption = 5 | 10 | 15;
+
+export type BotDifficulty = "casual" | "pro";
+
 export type BlindCardPosition = 5 | 6 | 7 | 8;
 
 export interface SeatPlayer {
   uid: string;
   name: string;
+  avatar?: string;
   isBot: boolean;
   online: boolean;
   joinedAt: number;
-  // Persistent machine/device identity for exclusive reconnect & 15s bot takeover
   deviceId?: string | null;
   disconnectedAt?: number | null;
   botTakeover?: boolean;
 }
 
+export interface SpectatorPlayer {
+  uid: string;
+  name: string;
+  avatar?: string;
+  joinedAt: number;
+}
+
 export interface RoomSettings {
   turnTimer: TurnTimerOption; // seconds, 0 = off
   kapothiLabel: KapothiLabel;
+  targetScore: TargetScoreOption; // 5, 10, or 15 Keta
+  botDifficulty: BotDifficulty; // "casual" | "pro"
+  isPublic: boolean; // open to quick matchmaking while in lobby
 }
 
 export interface TrickPlay {
@@ -48,6 +62,12 @@ export interface RevokeInfo {
   ledSuit: Suit;
   playedCard: Card;
   heldMatchingCard: Card;
+}
+
+export interface PlayerMatchStats {
+  tricksWon: number;
+  cutsMade: number;
+  acesPlayed: number;
 }
 
 export interface HandResult {
@@ -81,10 +101,11 @@ export type GamePhase =
 export interface GameState {
   phase: GamePhase;
   handNumber: number;
+  targetScore: TargetScoreOption;
   dealerSeat: SeatIndex;
   trumpCaller: SeatIndex;
   trumpSuit: Suit | null;
-  revealedTrumpCard: Card | null; // set when trumpCaller picks 5th/6th/7th/8th blind card
+  revealedTrumpCard: Card | null;
   revealedTrumpCardPosition: BlindCardPosition | null;
   currentTurn: SeatIndex;
   turnStartedAt: number;
@@ -94,21 +115,26 @@ export interface GameState {
   lastTrickWinner: SeatIndex | null;
   lastTrickWinningCardId: string | null;
   lastTrickCut: boolean;
-  hands: Record<string, Card[]>; // seat index "0".."3" -> cards currently in hand
-  pendingSecondDeal: Record<string, Card[]> | null; // remaining cards before trump deal completes
-  wonTricksBySeat: Record<string, Card[][]>; // tricks won by each seat in the current hand
+  lastTrickHighCut: boolean; // true when cutting an Ace or King!
+  hands: Record<string, Card[]>;
+  pendingSecondDeal: Record<string, Card[]> | null;
+  wonTricksBySeat: Record<string, Card[][]>;
+  playedCardIds: string[]; // tracked per hand for Pro Card-Counting AI
+  knownVoidSuits: Record<string, Suit[]>; // seat -> suits confirmed void in this hand
+  playerStats: Record<string, PlayerMatchStats>; // cumulative across match for MVP
   tricksWon: Record<TeamId, number>;
-  scores: Record<TeamId, number>; // Keta tokens, first to 10 wins
-  carryOverBonus: number; // Seporu bonus stack
+  scores: Record<TeamId, number>;
+  carryOverBonus: number;
   lastHandResult: HandResult | null;
   matchWinner: TeamId | null;
-  actionSeq: number; // monotonic counter for sound & sync dedupe
+  actionSeq: number;
 }
 
 export interface EmoteEvent {
   id: string;
   seat: SeatIndex;
-  emoteKey: EmoteKey;
+  emoteKey?: EmoteKey;
+  customText?: string;
   timestamp: number;
 }
 
@@ -153,6 +179,7 @@ export interface RoomData {
   finishedAt?: number | null;
   settings: RoomSettings;
   seats: Record<string, SeatPlayer | null>; // keys "0", "1", "2", "3"
+  spectators?: Record<string, SpectatorPlayer>;
   game: GameState | null;
   emotes?: Record<string, EmoteEvent>;
   activeMeme?: MemeEvent | null;
@@ -172,4 +199,14 @@ export interface UserPreferences {
   feltTheme: FeltTheme;
   cardBack: CardBackDesign;
   nickname: string;
+  avatar: string;
+}
+
+export interface LocalCareerStats {
+  matchesPlayed: number;
+  matchesWon: number;
+  tricksWon: number;
+  cutsMade: number;
+  kapothiWins: number;
+  lastRecordedMatchKey: string | null;
 }

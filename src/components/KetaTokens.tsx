@@ -4,12 +4,13 @@ import React from "react";
 import { motion } from "framer-motion";
 import { TARGET_TOKENS } from "@/lib/omiEngine";
 import { useSettings } from "@/lib/settings";
-import type { TeamId } from "@/lib/types";
+import type { TargetScoreOption, TeamId } from "@/lib/types";
 
 interface KetaTokensProps {
   scores: Record<TeamId, number>;
   carryOverBonus: number;
   myTeam: TeamId | null;
+  targetScore?: TargetScoreOption;
   compact?: boolean;
 }
 
@@ -17,11 +18,12 @@ export const KetaTokens = React.memo(function KetaTokens({
   scores,
   carryOverBonus,
   myTeam,
+  targetScore = TARGET_TOKENS,
   compact = false,
 }: KetaTokensProps) {
   const { dict } = useSettings();
-  const teamAScore = Math.min(TARGET_TOKENS, scores.A);
-  const teamBScore = Math.min(TARGET_TOKENS, scores.B);
+  const teamAScore = Math.min(targetScore, scores.A);
+  const teamBScore = Math.min(targetScore, scores.B);
 
   return (
     <div
@@ -43,12 +45,12 @@ export const KetaTokens = React.memo(function KetaTokens({
           </motion.span>
         ) : (
           <span className="text-[10px] text-white/45 font-medium">
-            20 • First to 10
+            First to {targetScore}
           </span>
         )}
       </div>
 
-      {/* Team A (10 Red Keta Tokens) */}
+      {/* Team A (Red Keta Tokens) */}
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
           <div className="w-16 sm:w-20 flex items-center gap-1">
@@ -61,8 +63,8 @@ export const KetaTokens = React.memo(function KetaTokens({
               {dict.teamA}
             </span>
           </div>
-          <div className="flex items-center gap-1 flex-1">
-            {Array.from({ length: TARGET_TOKENS }).map((_, idx) => {
+          <div className="flex items-center gap-0.5 sm:gap-1 flex-1">
+            {Array.from({ length: targetScore }).map((_, idx) => {
               const filled = idx < teamAScore;
               return (
                 <motion.span
@@ -70,7 +72,9 @@ export const KetaTokens = React.memo(function KetaTokens({
                   initial={false}
                   animate={filled ? { scale: [1.25, 1] } : { scale: 1 }}
                   transition={{ duration: 0.25 }}
-                  className={`h-3.5 w-2.5 sm:h-4 sm:w-3 rounded-[3px] border transition-colors ${
+                  className={`h-3 sm:h-3.5 ${
+                    targetScore > 10 ? "w-1.5 sm:w-2" : "w-2.5 sm:w-3"
+                  } rounded-[3px] border transition-colors ${
                     filled
                       ? "bg-gradient-to-b from-rose-400 to-rose-600 border-rose-200/80 shadow-[0_0_8px_rgba(244,63,94,0.65)]"
                       : "bg-white/[0.06] border-white/15"
@@ -84,7 +88,7 @@ export const KetaTokens = React.memo(function KetaTokens({
           </span>
         </div>
 
-        {/* Team B (10 Black Keta Tokens) */}
+        {/* Team B (Black Keta Tokens) */}
         <div className="flex items-center gap-2">
           <div className="w-16 sm:w-20 flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-slate-200 ring-1 ring-slate-500 shrink-0" />
@@ -96,8 +100,8 @@ export const KetaTokens = React.memo(function KetaTokens({
               {dict.teamB}
             </span>
           </div>
-          <div className="flex items-center gap-1 flex-1">
-            {Array.from({ length: TARGET_TOKENS }).map((_, idx) => {
+          <div className="flex items-center gap-0.5 sm:gap-1 flex-1">
+            {Array.from({ length: targetScore }).map((_, idx) => {
               const filled = idx < teamBScore;
               return (
                 <motion.span
@@ -105,7 +109,9 @@ export const KetaTokens = React.memo(function KetaTokens({
                   initial={false}
                   animate={filled ? { scale: [1.25, 1] } : { scale: 1 }}
                   transition={{ duration: 0.25 }}
-                  className={`h-3.5 w-2.5 sm:h-4 sm:w-3 rounded-[3px] border transition-colors ${
+                  className={`h-3 sm:h-3.5 ${
+                    targetScore > 10 ? "w-1.5 sm:w-2" : "w-2.5 sm:w-3"
+                  } rounded-[3px] border transition-colors ${
                     filled
                       ? "bg-gradient-to-b from-slate-600 via-slate-800 to-black border-amber-300/70 shadow-[0_0_8px_rgba(255,255,255,0.3)]"
                       : "bg-white/[0.06] border-white/15"

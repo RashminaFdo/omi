@@ -5,6 +5,36 @@ export interface I18nDict {
   tagline: string;
   createRoom: string;
   joinRoom: string;
+  quickPlay: string;
+  findingMatch: string;
+  chooseAvatar: string;
+  careerStatsTitle: string;
+  statMatches: string;
+  statWins: string;
+  statWinRate: string;
+  statSweeps: string;
+  resetStats: string;
+  installApp: string;
+  fullscreen: string;
+  exitFullscreen: string;
+  voiceJoin: string;
+  voiceLeave: string;
+  voiceMuted: string;
+  voiceLive: string;
+  targetScoreLabel: string;
+  botDifficultyLabel: string;
+  botCasual: string;
+  botPro: string;
+  roomVisibilityLabel: string;
+  roomPublic: string;
+  roomPrivate: string;
+  spectatorsCount: (n: number) => string;
+  typeCustomMessage: string;
+  sendBtn: string;
+  mvpBadge: string;
+  mvpStatsLine: (tricks: number, cuts: number, aces: number) => string;
+  shareMatchResult: string;
+  resultCopied: string;
   nicknameLabel: string;
   nicknamePlaceholder: string;
   roomCodeLabel: string;
@@ -168,6 +198,37 @@ const en: I18nDict = {
   tagline: "The Classic Sri Lankan 4-Player Card Game",
   createRoom: "Create Room",
   joinRoom: "Join Room",
+  quickPlay: "Find Open Table",
+  findingMatch: "Searching...",
+  chooseAvatar: "Choose Avatar",
+  careerStatsTitle: "Your Omi Stats",
+  statMatches: "Matches",
+  statWins: "Wins",
+  statWinRate: "Win %",
+  statSweeps: "Sweeps",
+  resetStats: "Reset Stats",
+  installApp: "Install App",
+  fullscreen: "Fullscreen",
+  exitFullscreen: "Exit Fullscreen",
+  voiceJoin: "Join Voice",
+  voiceLeave: "Leave Voice",
+  voiceMuted: "Muted",
+  voiceLive: "Mic On",
+  targetScoreLabel: "Target Tokens",
+  botDifficultyLabel: "AI Bot Skill",
+  botCasual: "Casual",
+  botPro: "Pro Master",
+  roomVisibilityLabel: "Lobby Visibility",
+  roomPublic: "Public Matchmaking",
+  roomPrivate: "Private Invite Only",
+  spectatorsCount: (n) => `${n} watching`,
+  typeCustomMessage: "Type a message...",
+  sendBtn: "Send",
+  mvpBadge: "Match MVP",
+  mvpStatsLine: (tricks, cuts, aces) =>
+    `${tricks} Tricks • ${cuts} Cuts • ${aces} Aces`,
+  shareMatchResult: "Share Scoreboard",
+  resultCopied: "Scoreboard Copied!",
   nicknameLabel: "Your Nickname",
   nicknamePlaceholder: "e.g. Kasun, Dilshan, Nimali...",
   roomCodeLabel: "6-Character Room Code",
@@ -387,6 +448,37 @@ const si: I18nDict = {
   tagline: "අපේ සුපුරුදු ශ්‍රී ලාංකික ඕමි අත්දැකීම",
   createRoom: "අලුත් කාමරයක් හදන්න",
   joinRoom: "කාමරයකට එක්වෙන්න",
+  quickPlay: "විවෘත මේසයක් හොයන්න",
+  findingMatch: "මේසයක් හොයනවා...",
+  chooseAvatar: "රූපයක් තෝරන්න",
+  careerStatsTitle: "ඔයාගේ ඕමි වාර්තා",
+  statMatches: "තරග",
+  statWins: "ජය",
+  statWinRate: "ජය %",
+  statSweeps: "කපෝති",
+  resetStats: "වාර්තා මකන්න",
+  installApp: "ඇප් එක දාගන්න",
+  fullscreen: "සම්පූර්ණ තිරය",
+  exitFullscreen: "සාමාන්‍ය තිරය",
+  voiceJoin: "කතා කරන්න",
+  voiceLeave: "හඬ නවත්වන්න",
+  voiceMuted: "නිහඬයි",
+  voiceLive: "මයික් ඔන්",
+  targetScoreLabel: "ජයග්‍රාහී කැට ගණන",
+  botDifficultyLabel: "AI බොට් දක්ෂතාව",
+  botCasual: "සාමාන්‍ය",
+  botPro: "සුපිරි (Pro)",
+  roomVisibilityLabel: "කාමර වර්ගය",
+  roomPublic: "විවෘත (Public)",
+  roomPrivate: "පුද්ගලික (Private)",
+  spectatorsCount: (n) => `${n} බලාගෙන ඉන්නවා`,
+  typeCustomMessage: "පණිවිඩයක් ලියන්න...",
+  sendBtn: "යවන්න",
+  mvpBadge: "තරගයේ වීරයා (MVP)",
+  mvpStatsLine: (tricks, cuts, aces) =>
+    `ගොඩ ${tricks} • කැපිලි ${cuts} • ආසියන් ${aces}`,
+  shareMatchResult: "ලකුණු බෙදාගන්න",
+  resultCopied: "ලකුණු කොපි වුණා!",
   nicknameLabel: "ඔයාගේ නම",
   nicknamePlaceholder: "උදා: කසුන්, දිල්ෂාන්, නිමාලි...",
   roomCodeLabel: "අක්ෂර 6 කාමර කේතය",

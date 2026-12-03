@@ -6,15 +6,19 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowLeftRight,
   Bot,
+  Brain,
   Check,
   Copy,
   Crown,
+  Globe2,
   GripVertical,
   Link2,
+  Lock,
   Play,
   QrCode,
   Share2,
   Shuffle,
+  Target,
   Timer,
   Trash2,
   UserPlus,
@@ -35,9 +39,11 @@ import {
 import { useSettings } from "@/lib/settings";
 import { soundEngine } from "@/lib/sound";
 import type {
+  BotDifficulty,
   KapothiLabel,
   RoomData,
   SeatIndex,
+  TargetScoreOption,
   TurnTimerOption,
 } from "@/lib/types";
 
@@ -230,7 +236,14 @@ export function LobbyView({
     setBusySeat(seat);
     try {
       soundEngine.playClick();
-      await switchSeat(room.code, uid, nickname, seat, deviceId);
+      await switchSeat(
+        room.code,
+        uid,
+        nickname,
+        seat,
+        deviceId,
+        prefs.avatar || "🦁"
+      );
     } finally {
       setBusySeat(null);
     }
@@ -465,8 +478,10 @@ export function LobbyView({
             )}
           </span>
 
-          <span className="w-9 h-9 rounded-full bg-gradient-to-br from-amber-300/25 to-amber-600/25 border border-amber-300/40 flex items-center justify-center text-base font-extrabold text-amber-100">
-            {player.isBot ? (
+          <span className="w-10 h-10 rounded-full bg-gradient-to-br from-amber-300/25 to-amber-600/25 border border-amber-300/40 flex items-center justify-center text-lg font-extrabold text-amber-100">
+            {player.avatar ? (
+              <span>{player.avatar}</span>
+            ) : player.isBot ? (
               <Bot className="w-5 h-5" />
             ) : (
               player.name.slice(0, 1).toUpperCase()
@@ -717,6 +732,96 @@ export function LobbyView({
               <h2 className="text-base font-extrabold text-amber-200">
                 {dict.roomOptions}
               </h2>
+
+              {/* Target Score (5 / 10 / 15 Keta) */}
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white/65 mb-2">
+                  <Target className="w-3.5 h-3.5 text-amber-300" />
+                  {dict.targetScoreLabel}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([5, 10, 15] as TargetScoreOption[]).map((pts) => (
+                    <button
+                      key={pts}
+                      type="button"
+                      disabled={!isHost}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        updateRoomSettings(room.code, { targetScore: pts });
+                      }}
+                      className={`rounded-xl py-2 text-xs font-bold border transition ${
+                        (room.settings.targetScore ?? 10) === pts
+                          ? "bg-amber-400/20 border-amber-400 text-amber-200"
+                          : "bg-white/5 border-white/10 text-white/65 hover:bg-white/10"
+                      } disabled:cursor-default`}
+                    >
+                      {pts} {dict.tokens}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* AI Bot Difficulty (Casual vs Pro Card-Counting Master) */}
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white/65 mb-2">
+                  <Brain className="w-3.5 h-3.5 text-amber-300" />
+                  {dict.botDifficultyLabel}
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["casual", "pro"] as BotDifficulty[]).map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      disabled={!isHost}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        updateRoomSettings(room.code, { botDifficulty: diff });
+                      }}
+                      className={`rounded-xl py-2 px-3 text-xs font-bold border transition ${
+                        (room.settings.botDifficulty ?? "pro") === diff
+                          ? "bg-amber-400/20 border-amber-400 text-amber-200"
+                          : "bg-white/5 border-white/10 text-white/65 hover:bg-white/10"
+                      } disabled:cursor-default`}
+                    >
+                      {diff === "pro" ? `🧠 ${dict.botPro}` : dict.botCasual}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Lobby Visibility (Private vs Public Matchmaking) */}
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white/65 mb-2">
+                  {room.settings.isPublic ? (
+                    <Globe2 className="w-3.5 h-3.5 text-sky-300" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-amber-300" />
+                  )}
+                  {dict.roomVisibilityLabel}
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([false, true] as const).map((pub) => (
+                    <button
+                      key={String(pub)}
+                      type="button"
+                      disabled={!isHost}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        updateRoomSettings(room.code, { isPublic: pub });
+                      }}
+                      className={`rounded-xl py-2 px-2.5 text-[11px] font-bold border transition ${
+                        Boolean(room.settings.isPublic) === pub
+                          ? pub
+                            ? "bg-sky-500/20 border-sky-400 text-sky-200"
+                            : "bg-amber-400/20 border-amber-400 text-amber-200"
+                          : "bg-white/5 border-white/10 text-white/65 hover:bg-white/10"
+                      } disabled:cursor-default`}
+                    >
+                      {pub ? dict.roomPublic : dict.roomPrivate}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Turn Timer */}
               <div>

@@ -30,6 +30,7 @@ const DEFAULT_PREFS: UserPreferences = {
   feltTheme: "emerald",
   cardBack: "crimson",
   nickname: "",
+  avatar: "🦁",
 };
 
 // Module-level cached external store for localStorage (React 19 safe, zero effect setState)
@@ -111,6 +112,7 @@ interface SettingsContextValue {
   setFeltTheme: (theme: FeltTheme) => void;
   setCardBack: (back: CardBackDesign) => void;
   setNickname: (name: string) => void;
+  setAvatar: (avatar: string) => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   rulesOpen: boolean;
@@ -224,6 +226,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     (nickname: string) => writePrefs((p) => ({ ...p, nickname })),
     []
   );
+  const setAvatar = useCallback(
+    (avatar: string) => writePrefs((p) => ({ ...p, avatar })),
+    []
+  );
 
   const dict = useMemo(() => getDict(prefs.language), [prefs.language]);
 
@@ -241,6 +247,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setFeltTheme,
       setCardBack,
       setNickname,
+      setAvatar,
       settingsOpen,
       setSettingsOpen,
       rulesOpen,
@@ -259,6 +266,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setFeltTheme,
       setCardBack,
       setNickname,
+      setAvatar,
       settingsOpen,
       rulesOpen,
     ]

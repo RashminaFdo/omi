@@ -4,11 +4,15 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Bot,
+  Check,
   Crown,
+  Eye,
   Film,
   Flame,
   MessageSquareHeart,
   RotateCcw,
+  Send,
+  Share2,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -24,12 +28,13 @@ import {
   getMemePlayableSrc,
   MEME_CATALOG,
 } from "@/lib/memes";
-import { getTeam, SUITS } from "@/lib/omiEngine";
+import { computeMatchMvp, getTeam, SUITS } from "@/lib/omiEngine";
 import {
   dealNextHand,
   deleteRoom,
   OFFLINE_TAKEOVER_MS,
   returnRoomToLobby,
+  sendCustomChatMessage,
   sendTableEmote,
   sendTableMeme,
   startMatch,
@@ -116,6 +121,13 @@ export function GameTable({
   const memeSendTimesRef = useRef<number[]>([]);
   const memeVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  // Custom typed chat + Share result + FX states
+  const [customChatText, setCustomChatText] = useState("");
+  const [chatCooldownUntil, setChatCooldownUntil] = useState<number>(0);
+  const [sharedResult, setSharedResult] = useState(false);
+  const [dealBurst, setDealBurst] = useState<{ key: number; fromRel: 0 | 1 | 2 | 3 } | null>(null);
+  const [cutSlash, setCutSlash] = useState<{ key: number; highImpact: boolean } | null>(null);
+
   const submitting = submittingSeq === game.actionSeq;
   const isHost = room.hostUid === uid;
   const baseSeat: SeatIndex = mySeat ?? 0;
@@ -196,6 +208,9 @@ export function GameTable({
       prevPhaseRef.current !== "SELECT_TRUMP"
     ) {
       soundEngine.playCardDeal();
+      const fromRel = (((game.dealerSeat - baseSeat + 4) % 4) as 0 | 1 | 2 | 3);
+      setTimeout(() => setDealBurst({ key: game.actionSeq, fromRel }), 0);
+      setTimeout(() => setDealBurst(null), fast ? 450 : 720);
       if (mySeat !== null && game.trumpCaller === mySeat) {
         setTimeout(() => soundEngine.playTurnChime(), 300);
       }
@@ -213,10 +228,27 @@ export function GameTable({
       if (prevPhaseRef.current === "SELECT_TRUMP") {
         soundEngine.playTrumpCall();
       }
-      setTimeout(() => soundEngine.playCardDeal(), 180);
+      const fromRel = (((game.dealerSeat - baseSeat + 4) % 4) as 0 | 1 | 2 | 3);
+      setTimeout(() => {
+        soundEngine.playCardDeal();
+        setDealBurst({ key: game.actionSeq + 1000, fromRel });
+        setTimeout(() => setDealBurst(null), fast ? 450 : 720);
+      }, 180);
     } else if (game.currentTrick.length > prevTrickLenRef.current) {
       const latestPlay = game.currentTrick[game.currentTrick.length - 1];
-      soundEngine.playCardSlap(Boolean(latestPlay?.isCut));
+      const isCutPlay = Boolean(latestPlay?.isCut);
+      soundEngine.playCardSlap(isCutPlay);
+      if (isCutPlay) {
+        const highImpact =
+          Boolean(game.lastTrickHighCut) ||
+          game.currentTrick.some(
+            (p) =>
+              p.card.suit !== game.trumpSuit &&
+              (p.card.rank === "A" || p.card.rank === "K")
+          );
+        setTimeout(() => setCutSlash({ key: game.actionSeq, highImpact }), 0);
+        setTimeout(() => setCutSlash(null), highImpact ? 650 : 480);
+      }
     } else if (
       game.phase === "PLAYING" &&
       prevPhaseRef.current === "TRICK_COMPLETE"
@@ -254,7 +286,7 @@ export function GameTable({
     prevPhaseRef.current = game.phase;
     prevTrickLenRef.current = game.currentTrick.length;
     prevTurnRef.current = game.currentTurn;
-  }, [game, myTeam, mySeat]);
+  }, [game, myTeam, mySeat, baseSeat, fast]);
 
   const myHand = useMemo(
     () => game.hands[String(baseSeat)] ?? [],
@@ -280,7 +312,9 @@ export function GameTable({
       )
       : null;
 
-  const isMatchPoint = game.scores.A >= 8 || game.scores.B >= 8;
+  const targetScore = game.targetScore || 10;
+  const isMatchPoint =
+    game.scores.A >= targetScore - 2 || game.scores.B >= targetScore - 2;
 
   const memeCooldownSec =
     memeCooldownUntil > nowTs
@@ -323,6 +357,41 @@ export function GameTable({
     setChatOpen(false);
     soundEngine.playClick();
     await sendTableEmote(room.code, mySeat, key);
+  };
+
+  const handleSendCustomChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mySeat === null) return;
+    const clean = customChatText.trim().slice(0, 60);
+    if (!clean || chatCooldownUntil > nowTs) return;
+    setCustomChatText("");
+    setChatCooldownUntil(nowTs + 2500);
+    setChatOpen(false);
+    soundEngine.playClick();
+    await sendCustomChatMessage(room.code, mySeat, clean).catch(() => {});
+  };
+
+  const handleShareMatchResult = async () => {
+    const mvp = computeMatchMvp(game);
+    const mvpStats = mvp.statsBySeat[mvp.mvpSeat];
+    const mvpName = room.seats[String(mvp.mvpSeat)]?.name ?? "Player";
+    const winnerLabel = game.matchWinner === "A" ? dict.teamA : dict.teamB;
+    const text = `🃏 Omi Match Result (${room.code})\n🏆 ${winnerLabel} won ${game.scores.A}–${game.scores.B} (First to ${targetScore})${
+      mvpStats ? `\n👑 MVP: ${mvpName} (${mvpStats.tricksWon} tricks, ${mvpStats.cutsMade} cuts, ${mvpStats.acesPlayed} Aces)` : ""
+    }\nPlay free at https://omi.rashmina.dev`;
+
+    soundEngine.playClick();
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Omi Match Result", text });
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      setSharedResult(true);
+      setTimeout(() => setSharedResult(false), 2400);
+    } catch {
+      // User dismissed share sheet
+    }
   };
 
   const handleSendMeme = async (memeId: MemeId) => {
@@ -414,10 +483,13 @@ export function GameTable({
               initial={{ opacity: 0, y: 8, scale: 0.85 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.85 }}
-              className="absolute -top-9 left-1/2 -translate-x-1/2 z-30 whitespace-nowrap rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] sm:text-xs font-extrabold text-slate-950 shadow-xl"
+              className="absolute -top-9 left-1/2 -translate-x-1/2 z-30 max-w-[200px] truncate rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] sm:text-xs font-extrabold text-slate-950 shadow-xl"
             >
-              {dict.emotes[emote.emoteKey].emoji}{" "}
-              {dict.emotes[emote.emoteKey].label}
+              {emote.customText
+                ? `💬 ${emote.customText}`
+                : emote.emoteKey
+                  ? `${dict.emotes[emote.emoteKey].emoji} ${dict.emotes[emote.emoteKey].label}`
+                  : ""}
             </motion.div>
           ) : null}
         </AnimatePresence>
@@ -432,11 +504,13 @@ export function GameTable({
             }`}
         >
           <span
-            className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${team === "A"
-              ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]"
-              : "bg-slate-200 ring-1 ring-slate-500"
+            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 flex items-center justify-center text-xs sm:text-sm border ${team === "A"
+              ? "bg-rose-500/25 border-rose-400/75 shadow-[0_0_8px_rgba(244,63,94,0.45)]"
+              : "bg-slate-200/20 border-slate-300/75"
               }`}
-          />
+          >
+            {player.avatar ?? (player.isBot ? "🤖" : player.name.charAt(0).toUpperCase())}
+          </span>
 
           <div className="leading-tight min-w-0">
             <div className="flex items-center gap-1">
@@ -582,6 +656,7 @@ export function GameTable({
           <KetaTokens
             scores={game.scores}
             carryOverBonus={game.carryOverBonus}
+            targetScore={targetScore}
             myTeam={myTeam}
             compact
           />
@@ -598,7 +673,7 @@ export function GameTable({
             <span className="w-2 h-2 rounded-full bg-slate-200" />
             {game.scores.B}
           </span>
-          <span className="text-[10px] font-semibold text-white/45">/10</span>
+          <span className="text-[10px] font-semibold text-white/45">/{targetScore}</span>
           {game.carryOverBonus > 0 ? (
             <span className="rounded bg-amber-400/25 px-1 text-[9px] text-amber-200">
               +{game.carryOverBonus}
@@ -665,7 +740,79 @@ export function GameTable({
       </div>
 
       {/* FULL-SCREEN FIXED-FRAME CASINO TABLE (Never changes size across phases!) */}
-      <div className="relative flex-1 min-h-0 w-full max-w-5xl mx-auto rounded-[28px] sm:rounded-[44px] border-2 border-amber-400/40 bg-[radial-gradient(ellipse_at_center,rgba(24,108,82,0.34)_0%,rgba(9,45,34,0.52)_62%,rgba(4,20,15,0.72)_100%)] shadow-[inset_0_0_60px_rgba(0,0,0,0.55),0_10px_30px_rgba(0,0,0,0.45)] overflow-visible">
+      <motion.div
+        animate={
+          cutSlash?.highImpact
+            ? { x: [0, -5, 5, -3, 3, 0], y: [0, 3, -3, 2, -1, 0] }
+            : { x: 0, y: 0 }
+        }
+        transition={{ duration: 0.35 }}
+        className="relative flex-1 min-h-0 w-full max-w-5xl mx-auto rounded-[28px] sm:rounded-[44px] border-2 border-amber-400/40 bg-[radial-gradient(ellipse_at_center,rgba(24,108,82,0.34)_0%,rgba(9,45,34,0.52)_62%,rgba(4,20,15,0.72)_100%)] shadow-[inset_0_0_60px_rgba(0,0,0,0.55),0_10px_30px_rgba(0,0,0,0.45)] overflow-visible"
+      >
+        {/* Card-Flying Deal Animation from Dealer's Seat */}
+        <AnimatePresence>
+          {dealBurst ? (
+            <div
+              key={dealBurst.key}
+              className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-[28px] sm:rounded-[44px]"
+            >
+              {[0, 1, 2, 3, 0, 1, 2, 3].map((targetRel, idx) => {
+                const coords: Record<number, { x: string; y: string }> = {
+                  0: { x: "50%", y: "90%" },
+                  1: { x: "90%", y: "46%" },
+                  2: { x: "50%", y: "10%" },
+                  3: { x: "10%", y: "46%" },
+                };
+                const start = coords[dealBurst.fromRel];
+                const end = coords[targetRel];
+                return (
+                  <motion.div
+                    key={idx}
+                    initial={{ left: start.x, top: start.y, opacity: 0.95, scale: 0.7, rotate: 0 }}
+                    animate={{ left: end.x, top: end.y, opacity: 0, scale: 0.95, rotate: 180 }}
+                    transition={{
+                      duration: fast ? 0.28 : 0.48,
+                      delay: idx * (fast ? 0.025 : 0.045),
+                      ease: "easeOut",
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2"
+                  >
+                    <CardBack design={prefs.cardBack} size="xs" />
+                  </motion.div>
+                );
+              })}
+            </div>
+          ) : null}
+        </AnimatePresence>
+
+        {/* Trump-Cut Slash SVG Effect */}
+        <AnimatePresence>
+          {cutSlash ? (
+            <motion.div
+              key={cutSlash.key}
+              initial={{ opacity: 0, scale: 0.6 }}
+              animate={{ opacity: [0, 1, 0], scale: [0.6, 1.15, 1.3] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: cutSlash.highImpact ? 0.55 : 0.4 }}
+              className="pointer-events-none absolute left-1/2 top-[46%] -translate-x-1/2 -translate-y-1/2 z-40"
+            >
+              <svg width="220" height="140" viewBox="0 0 220 140" fill="none">
+                <path
+                  d="M20 120 L200 20"
+                  stroke={cutSlash.highImpact ? "#fb7185" : "#fbbf24"}
+                  strokeWidth={cutSlash.highImpact ? "10" : "6"}
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M28 116 L192 24"
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
         {/* Inner golden casino rail accent line */}
         <div className="pointer-events-none absolute inset-1.5 sm:inset-2.5 rounded-[22px] sm:rounded-[36px] border border-amber-300/15" />
 
@@ -1039,18 +1186,38 @@ export function GameTable({
                   </div>
 
                   {chatTab === "emotes" ? (
-                    <div className="max-h-52 overflow-y-auto overscroll-contain pr-1 grid grid-cols-1 gap-1">
-                      {EMOTE_KEYS.map((key) => (
+                    <div className="space-y-1.5">
+                      <form onSubmit={handleSendCustomChat} className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={customChatText}
+                          onChange={(e) => setCustomChatText(e.target.value)}
+                          placeholder={dict.typeCustomMessage}
+                          className="flex-1 min-w-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-amber-400 focus:outline-none"
+                        />
                         <button
-                          key={key}
-                          type="button"
-                          onClick={() => handleEmote(key)}
-                          className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-white/90 hover:bg-amber-400/20 hover:text-amber-200 transition"
+                          type="submit"
+                          disabled={!customChatText.trim() || chatCooldownUntil > nowTs}
+                          className="rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-40 p-1.5 text-slate-950 transition shrink-0"
+                          aria-label={dict.sendBtn}
                         >
-                          <span>{dict.emotes[key].emoji}</span>
-                          <span>{dict.emotes[key].label}</span>
+                          <Send className="w-3.5 h-3.5" />
                         </button>
-                      ))}
+                      </form>
+                      <div className="max-h-44 overflow-y-auto overscroll-contain pr-1 grid grid-cols-1 gap-1">
+                        {EMOTE_KEYS.map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => handleEmote(key)}
+                            className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-white/90 hover:bg-amber-400/20 hover:text-amber-200 transition"
+                          >
+                            <span>{dict.emotes[key].emoji}</span>
+                            <span>{dict.emotes[key].label}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : (
                     <div className="max-h-52 overflow-y-auto overscroll-contain pr-1 space-y-1">
@@ -1094,9 +1261,21 @@ export function GameTable({
             </button>
           </div>
         ) : null}
-      </div>
+      </motion.div>
 
-      {/* BOTTOM FANNED PLAYER HAND (Fixed height below felt table so layout NEVER jumps!) */}
+      {/* BOTTOM FANNED PLAYER HAND (or Clean Spectator Banner) */}
+      {mySeat === null ? (
+        <div className="relative z-20 shrink-0 w-full flex items-center justify-center py-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/15 px-4 py-2 text-xs sm:text-sm font-bold text-sky-200 backdrop-blur-md">
+            <Eye className="w-4 h-4" />
+            <span>
+              {dict.spectatorsCount(
+                Math.max(1, Object.keys(room.spectators ?? {}).length)
+              )}
+            </span>
+          </div>
+        </div>
+      ) : (
       <div className="relative z-20 shrink-0 w-full flex items-end justify-center pt-1.5 pb-0.5 min-h-[90px] sm:min-h-[132px]">
         <div className="flex items-end justify-center -space-x-4 xs:-space-x-3.5 sm:-space-x-4 md:-space-x-3 px-1 max-w-full">
           <AnimatePresence initial={false}>
@@ -1137,6 +1316,7 @@ export function GameTable({
           </AnimatePresence>
         </div>
       </div>
+      )}
 
       {/* Hand Summary & Match Victory Overlay — z-50 above TopBar, scrollable body + always-visible sticky CTA footer! */}
       <AnimatePresence>
@@ -1308,9 +1488,59 @@ export function GameTable({
                   ) : null}
                 </div>
 
+                {/* Match MVP Crown Card at Game Over */}
+                {game.phase === "GAME_OVER" ? (() => {
+                  const mvp = computeMatchMvp(game);
+                  const mvpPlayer = room.seats[String(mvp.mvpSeat)];
+                  const mvpStats = mvp.statsBySeat[mvp.mvpSeat];
+                  if (!mvpPlayer || !mvpStats) return null;
+                  return (
+                    <div className="rounded-2xl border border-amber-400/45 bg-gradient-to-br from-amber-400/15 to-amber-600/5 p-3 flex items-center justify-between gap-3 text-left">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-amber-400/20 border border-amber-300/60 flex items-center justify-center text-lg shrink-0">
+                          {mvpPlayer.avatar ?? "👑"}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                            👑 {dict.mvpBadge}
+                          </div>
+                          <div className="text-sm font-extrabold text-white truncate">
+                            {mvpPlayer.name}
+                          </div>
+                          <div className="text-[11px] text-white/70">
+                            {dict.mvpStatsLine(
+                              mvpStats.tricksWon,
+                              mvpStats.cutsMade,
+                              mvpStats.acesPlayed
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleShareMatchResult}
+                        className="inline-flex items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-400/15 hover:bg-amber-400/25 px-2.5 py-2 text-[11px] font-bold text-amber-200 transition shrink-0"
+                      >
+                        {sharedResult ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-300" />
+                            {dict.resultCopied}
+                          </>
+                        ) : (
+                          <>
+                            <Share2 className="w-3.5 h-3.5" />
+                            {dict.shareMatchResult}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })() : null}
+
                 <KetaTokens
                   scores={game.scores}
                   carryOverBonus={game.carryOverBonus}
+                  targetScore={targetScore}
                   myTeam={myTeam}
                   compact
                 />

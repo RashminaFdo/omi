@@ -15,9 +15,11 @@ import {
   applyBlindTrumpCardSelection,
   applyCardPlay,
   applyTrumpSelection,
+  createEmptyPlayerStats,
   createHandState,
   finalizeBlindTrumpDeal,
   startNextHand,
+  TARGET_TOKENS,
 } from "./omiEngine";
 import type {
   BlindCardPosition,
@@ -27,25 +29,24 @@ import type {
   GameState,
   MemeEvent,
   MemeId,
+  PlayerMatchStats,
   RoomData,
   RoomSettings,
   SeatIndex,
   SeatPlayer,
+  SpectatorPlayer,
   Suit,
   TrickPlay,
 } from "./types";
 
-const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // excludes 0, O, 1, I
+const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const BOT_NAMES = ["Kasun", "Nimali", "Ruwan", "Tharushi", "Dilshan", "Chathuri"];
+const BOT_AVATARS = ["🤖", "🐯", "🦚", "🦊", "🦁", "⚡"];
 const DEVICE_ID_KEY = "omi_device_id_v1";
 
-export const OFFLINE_TAKEOVER_MS = 15_000; // 15 seconds before AI bot subs in
-export const FINISHED_ROOM_TTL_MS = 45_000; // 45s after match ends, auto-delete room if no rematch started
+export const OFFLINE_TAKEOVER_MS = 15_000;
+export const FINISHED_ROOM_TTL_MS = 45_000;
 
-/**
- * Returns a persistent unique Machine / Device ID stored in localStorage.
- * Ensures only the original player's device can reclaim a disconnected/bot-subbed seat.
- */
 export function getOrCreateDeviceId(): string {
   if (typeof window === "undefined") return "ssr";
   try {
@@ -83,6 +84,15 @@ function normalizeCards(val: unknown): Card[] {
   return [];
 }
 
+function normalizeStringList<T extends string = string>(val: unknown): T[] {
+  if (!val) return [];
+  if (Array.isArray(val)) return val.filter(Boolean) as T[];
+  if (typeof val === "object") {
+    return Object.values(val as Record<string, T>).filter(Boolean);
+  }
+  return [];
+}
+
 function normalizeWonTricks(val: unknown): Card[][] {
   if (!val) return [];
   const list = Array.isArray(val)
@@ -114,10 +124,17 @@ export function normalizeGameState(
     | null
     | undefined;
   const wonObj = (raw.wonTricksBySeat ?? {}) as Record<string, unknown>;
+  const voidsObj = (raw.knownVoidSuits ?? {}) as Record<string, unknown>;
+  const statsObj = (raw.playerStats ?? {}) as Record<
+    string,
+    Partial<PlayerMatchStats> | undefined
+  >;
+  const emptyStats = createEmptyPlayerStats();
 
   return {
     phase: raw.phase,
     handNumber: raw.handNumber ?? 1,
+    targetScore: raw.targetScore ?? TARGET_TOKENS,
     dealerSeat: (raw.dealerSeat ?? 3) as SeatIndex,
     trumpCaller: (raw.trumpCaller ?? 0) as SeatIndex,
     trumpSuit: raw.trumpSuit ?? null,
@@ -132,6 +149,7 @@ export function normalizeGameState(
       raw.lastTrickWinner === undefined ? null : raw.lastTrickWinner,
     lastTrickWinningCardId: raw.lastTrickWinningCardId ?? null,
     lastTrickCut: Boolean(raw.lastTrickCut),
+    lastTrickHighCut: Boolean(raw.lastTrickHighCut),
     hands: {
       "0": normalizeCards(handsObj["0"]),
       "1": normalizeCards(handsObj["1"]),
@@ -151,6 +169,19 @@ export function normalizeGameState(
       "1": normalizeWonTricks(wonObj["1"]),
       "2": normalizeWonTricks(wonObj["2"]),
       "3": normalizeWonTricks(wonObj["3"]),
+    },
+    playedCardIds: normalizeStringList<string>(raw.playedCardIds),
+    knownVoidSuits: {
+      "0": normalizeStringList<Suit>(voidsObj["0"]),
+      "1": normalizeStringList<Suit>(voidsObj["1"]),
+      "2": normalizeStringList<Suit>(voidsObj["2"]),
+      "3": normalizeStringList<Suit>(voidsObj["3"]),
+    },
+    playerStats: {
+      "0": { ...emptyStats["0"], ...(statsObj["0"] ?? {}) },
+      "1": { ...emptyStats["1"], ...(statsObj["1"] ?? {}) },
+      "2": { ...emptyStats["2"], ...(statsObj["2"] ?? {}) },
+      "3": { ...emptyStats["3"], ...(statsObj["3"] ?? {}) },
     },
     tricksWon: {
       A: raw.tricksWon?.A ?? 0,
@@ -185,6 +216,9 @@ export function normalizeRoomData(
     settings: {
       turnTimer: raw.settings?.turnTimer ?? 30,
       kapothiLabel: raw.settings?.kapothiLabel ?? "kapothi",
+      targetScore: raw.settings?.targetScore ?? 10,
+      botDifficulty: raw.settings?.botDifficulty ?? "pro",
+      isPublic: Boolean(raw.settings?.isPublic),
     },
     seats: {
       "0": seatsRaw["0"] ?? null,
@@ -192,16 +226,13 @@ export function normalizeRoomData(
       "2": seatsRaw["2"] ?? null,
       "3": seatsRaw["3"] ?? null,
     },
+    spectators: raw.spectators ?? {},
     game: normalizeGameState(raw.game),
     emotes: raw.emotes ?? {},
     activeMeme: raw.activeMeme ?? null,
   };
 }
 
-/**
- * Finds the seat belonging to this player by Firebase Auth UID OR persistent Machine/Device ID.
- * Only the matching device/UID can reclaim a disconnected or bot-taken-over human seat.
- */
 export function findPlayerSeat(
   room: RoomData | null,
   uid: string | null,
@@ -217,7 +248,11 @@ export function findPlayerSeat(
   return null;
 }
 
-export async function createRoom(playerName: string): Promise<string> {
+export async function createRoom(
+  playerName: string,
+  avatar = "🦁",
+  isPublic = false
+): Promise<string> {
   const user = await ensureAnonymousUser();
   const db = getFirebaseDb();
   const deviceId = getOrCreateDeviceId();
@@ -240,11 +275,15 @@ export async function createRoom(playerName: string): Promise<string> {
       settings: {
         turnTimer: 30,
         kapothiLabel: "kapothi",
+        targetScore: 10,
+        botDifficulty: "pro",
+        isPublic,
       },
       seats: {
         "0": {
           uid: user.uid,
           name: cleanName,
+          avatar,
           isBot: false,
           online: true,
           joinedAt: now,
@@ -260,10 +299,93 @@ export async function createRoom(playerName: string): Promise<string> {
     };
 
     await set(roomRef, initialRoom);
+
+    if (isPublic) {
+      const qRef = ref(db, `publicQueue/${code}`);
+      await set(qRef, { code, openSeats: 3, updatedAt: now }).catch(() => {});
+      onDisconnect(qRef).remove().catch(() => {});
+    }
+
     return code;
   }
 
   throw new Error("Could not allocate a unique room code. Please try again.");
+}
+
+/**
+ * Quick Public Matchmaking ("Find Open Table"):
+ * Scans `/publicQueue` for an open public lobby (< 4 players, updated recently);
+ * if none exists, creates a new public lobby so the next player joins immediately!
+ */
+export async function findOrCreatePublicRoom(
+  playerName: string,
+  avatar = "🦁"
+): Promise<string> {
+  await ensureAnonymousUser();
+  const db = getFirebaseDb();
+  const snap = await get(ref(db, "publicQueue"));
+
+  if (snap.exists()) {
+    const entries = snap.val() as Record<
+      string,
+      { code: string; openSeats: number; updatedAt: number }
+    >;
+    const now = Date.now();
+
+    for (const [code, entry] of Object.entries(entries)) {
+      if (!entry || now - (entry.updatedAt ?? 0) > 10 * 60 * 1000) {
+        remove(ref(db, `publicQueue/${code}`)).catch(() => {});
+        continue;
+      }
+
+      const roomSnap = await get(ref(db, `rooms/${code}`));
+      if (!roomSnap.exists()) {
+        remove(ref(db, `publicQueue/${code}`)).catch(() => {});
+        continue;
+      }
+
+      const room = normalizeRoomData(roomSnap.val() as RoomData);
+      if (!room || room.status !== "lobby" || !room.settings.isPublic) {
+        remove(ref(db, `publicQueue/${code}`)).catch(() => {});
+        continue;
+      }
+
+      const openCount = ([0, 1, 2, 3] as SeatIndex[]).filter(
+        (s) => room.seats[String(s)] === null
+      ).length;
+
+      if (openCount > 0) {
+        return code;
+      } else {
+        remove(ref(db, `publicQueue/${code}`)).catch(() => {});
+      }
+    }
+  }
+
+  return createRoom(playerName, avatar, true);
+}
+
+/**
+ * Keeps `/publicQueue/{code}` cleanly in sync (and deletes it when private, full, or playing).
+ */
+export function syncPublicQueueEntry(room: RoomData): void {
+  const db = getFirebaseDb();
+  const qRef = ref(db, `publicQueue/${room.code}`);
+  const openCount = ([0, 1, 2, 3] as SeatIndex[]).filter(
+    (s) => room.seats[String(s)] === null
+  ).length;
+
+  if (room.status === "lobby" && room.settings.isPublic && openCount > 0) {
+    set(qRef, {
+      code: room.code,
+      openSeats: openCount,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+    onDisconnect(qRef).remove().catch(() => {});
+  } else {
+    onDisconnect(qRef).cancel().catch(() => {});
+    remove(qRef).catch(() => {});
+  }
 }
 
 export async function checkRoomExists(code: string): Promise<boolean> {
@@ -287,15 +409,12 @@ export function subscribeToRoom(
   });
 }
 
-/**
- * Seats a joining player in lobby, OR allows ONLY the original player (matched by UID or Machine/Device ID)
- * to reclaim their seat mid-game — even if an AI bot temporarily took over after the 15s timeout!
- */
 export async function joinOrReconnectSeat(
   code: string,
   uid: string,
   playerName: string,
-  deviceId: string
+  deviceId: string,
+  avatar = "🦁"
 ): Promise<{ seated: boolean; seat: SeatIndex | null }> {
   const db = getFirebaseDb();
   const cleanName = playerName.trim().slice(0, 20) || "Player";
@@ -305,7 +424,6 @@ export async function joinOrReconnectSeat(
     const room = normalizeRoomData(current as RoomData | null);
     if (!room) return current;
 
-    // 1. Reclaim existing seat if UID or Device/Machine ID matches
     const existingSeat = findPlayerSeat(room, uid, deviceId);
     if (existingSeat !== null) {
       const seatKey = String(existingSeat);
@@ -314,9 +432,10 @@ export async function joinOrReconnectSeat(
         const wasHost = room.hostUid === seatObj.uid;
         room.seats[seatKey] = {
           ...seatObj,
-          uid, // refresh UID in case anonymous session rotated on the same device
+          uid,
           deviceId: seatObj.deviceId ?? deviceId,
           name: cleanName || seatObj.name,
+          avatar: avatar || seatObj.avatar || "🦁",
           online: true,
           disconnectedAt: null,
           botTakeover: false,
@@ -330,18 +449,17 @@ export async function joinOrReconnectSeat(
       return room;
     }
 
-    // 2. Strangers cannot join a match already in progress or hijack a disconnected player's seat
     if (room.status !== "lobby") {
       assignedSeat = null;
       return room;
     }
 
-    // 3. Take next open seat in lobby
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       if (!room.seats[String(s)]) {
         room.seats[String(s)] = {
           uid,
           name: cleanName,
+          avatar,
           isBot: false,
           online: true,
           joinedAt: Date.now(),
@@ -359,18 +477,50 @@ export async function joinOrReconnectSeat(
     return room;
   });
 
+  if (assignedSeat !== null) {
+    // Ensure we aren't simultaneously listed as a spectator
+    remove(ref(db, `rooms/${code}/spectators/${uid}`)).catch(() => {});
+  }
+
   return { seated: assignedSeat !== null, seat: assignedSeat };
 }
 
-/**
- * Click an empty seat in lobby to swap teams / partner position.
- */
+export function attachSpectatorPresence(
+  code: string,
+  uid: string,
+  name: string,
+  avatar = "👀"
+): () => void {
+  const db = getFirebaseDb();
+  const connectedRef = ref(db, ".info/connected");
+  const specRef = ref(db, `rooms/${code}/spectators/${uid}`);
+
+  const unsub = onValue(connectedRef, (snap) => {
+    if (snap.val() === true) {
+      onDisconnect(specRef).remove().catch(() => {});
+      const entry: SpectatorPlayer = {
+        uid,
+        name: name.trim().slice(0, 20) || "Spectator",
+        avatar,
+        joinedAt: Date.now(),
+      };
+      set(specRef, entry).catch(() => {});
+    }
+  });
+
+  return () => {
+    unsub();
+    remove(specRef).catch(() => {});
+  };
+}
+
 export async function switchSeat(
   code: string,
   uid: string,
   playerName: string,
   targetSeat: SeatIndex,
-  deviceId: string
+  deviceId: string,
+  avatar = "🦁"
 ): Promise<void> {
   const db = getFirebaseDb();
   const cleanName = playerName.trim().slice(0, 20) || "Player";
@@ -383,6 +533,9 @@ export async function switchSeat(
     if (room.seats[targetKey]) return current;
 
     const currentSeat = findPlayerSeat(room, uid, deviceId);
+    const existingAvatar =
+      (currentSeat !== null && room.seats[String(currentSeat)]?.avatar) ||
+      avatar;
     if (currentSeat !== null) {
       room.seats[String(currentSeat)] = null;
     }
@@ -390,6 +543,7 @@ export async function switchSeat(
     room.seats[targetKey] = {
       uid,
       name: cleanName,
+      avatar: existingAvatar,
       isBot: false,
       online: true,
       joinedAt: Date.now(),
@@ -400,20 +554,18 @@ export async function switchSeat(
     room.updatedAt = Date.now();
     return room;
   });
+
+  remove(ref(db, `rooms/${code}/spectators/${uid}`)).catch(() => {});
 }
 
-/**
- * Deletes a room completely from Firebase Realtime Database to prevent database bloat.
- */
 export async function deleteRoom(code: string): Promise<void> {
   const db = getFirebaseDb();
-  await remove(ref(db, `rooms/${code}`));
+  await Promise.all([
+    remove(ref(db, `rooms/${code}`)).catch(() => {}),
+    remove(ref(db, `publicQueue/${code}`)).catch(() => {}),
+  ]);
 }
 
-/**
- * Leaves a room. If no human players remain in a lobby or finished match,
- * automatically deletes the room from Firebase Realtime Database!
- */
 export async function leaveLobbySeat(
   code: string,
   uid: string,
@@ -421,6 +573,8 @@ export async function leaveLobbySeat(
 ): Promise<void> {
   const db = getFirebaseDb();
   let shouldDelete = false;
+
+  await remove(ref(db, `rooms/${code}/spectators/${uid}`)).catch(() => {});
 
   await runTransaction(ref(db, `rooms/${code}`), (current) => {
     const room = normalizeRoomData(current as RoomData | null);
@@ -439,7 +593,6 @@ export async function leaveLobbySeat(
           }
         }
       } else {
-        // Mid-game: mark offline with timestamp so 15s bot takeover starts & original player can return
         const existing = room.seats[String(seat)];
         if (existing) {
           room.seats[String(seat)] = {
@@ -457,7 +610,6 @@ export async function leaveLobbySeat(
 
     const anyOnlineHuman = remainingHumans.some((p) => p?.online);
 
-    // Delete the entire room node whenever no online human players remain (abandoned, quit, or finished!)
     if (remainingHumans.length === 0 || !anyOnlineHuman) {
       shouldDelete = true;
       return null;
@@ -472,28 +624,21 @@ export async function leaveLobbySeat(
   }
 }
 
-/**
- * Registers or cancels server-side Firebase onDisconnect deletion of the ENTIRE room node
- * when this client is the sole online human remaining.
- * Guarantees that even if everyone closes their browser tab without clicking Leave,
- * Firebase automatically removes `/rooms/${code}` so the database never fills up!
- */
 export function syncSoloRoomDisconnectCleanup(
   code: string,
   isSoleOnlineHuman: boolean
 ): void {
   const db = getFirebaseDb();
   const roomRef = ref(db, `rooms/${code}`);
+  const qRef = ref(db, `publicQueue/${code}`);
   if (isSoleOnlineHuman) {
     onDisconnect(roomRef).remove().catch(() => {});
+    onDisconnect(qRef).remove().catch(() => {});
   } else {
     onDisconnect(roomRef).cancel().catch(() => {});
   }
 }
 
-/**
- * Firebase onDisconnect presence tracking with serverTimestamp() for accurate 15s offline countdowns.
- */
 export function attachPresence(code: string, seat: SeatIndex): () => void {
   const db = getFirebaseDb();
   const connectedRef = ref(db, ".info/connected");
@@ -521,10 +666,6 @@ export function attachPresence(code: string, seat: SeatIndex): () => void {
   };
 }
 
-/**
- * Called by orchestrator once an offline human seat exceeds the 15-second grace period.
- * Activates AI bot takeover while keeping deviceId/uid intact for exclusive reclaim!
- */
 export async function activateBotTakeover(
   code: string,
   seat: SeatIndex
@@ -557,12 +698,14 @@ export async function addBotToSeat(
         .filter(Boolean)
         .map((p) => p!.name)
     );
-    const botBase =
-      BOT_NAMES.find((n) => !usedNames.has(n)) ?? `Bot ${seat + 1}`;
+    const botIdx = BOT_NAMES.findIndex((n) => !usedNames.has(n));
+    const botBase = botIdx >= 0 ? BOT_NAMES[botIdx] : `Bot ${seat + 1}`;
+    const botAvatar = BOT_AVATARS[(botIdx >= 0 ? botIdx : seat) % BOT_AVATARS.length];
 
     room.seats[String(seat)] = {
       uid: `bot_${seat}_${Date.now()}`,
       name: botBase,
+      avatar: botAvatar,
       isBot: true,
       online: true,
       joinedAt: Date.now(),
@@ -605,12 +748,13 @@ export async function fillEmptySeatsWithBots(code: string): Promise<void> {
 
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       if (!room.seats[String(s)]) {
-        const botBase =
-          BOT_NAMES.find((n) => !usedNames.has(n)) ?? `Bot ${s + 1}`;
+        const botIdx = BOT_NAMES.findIndex((n) => !usedNames.has(n));
+        const botBase = botIdx >= 0 ? BOT_NAMES[botIdx] : `Bot ${s + 1}`;
         usedNames.add(botBase);
         room.seats[String(s)] = {
           uid: `bot_${s}_${Date.now()}_${s}`,
           name: botBase,
+          avatar: BOT_AVATARS[(botIdx >= 0 ? botIdx : s) % BOT_AVATARS.length],
           isBot: true,
           online: true,
           joinedAt: Date.now(),
@@ -625,10 +769,6 @@ export async function fillEmptySeatsWithBots(code: string): Promise<void> {
   });
 }
 
-/**
- * Host action: drag-and-drop (or tap-to-swap) any seat with another seat in the lobby
- * to arrange teams / partners.
- */
 export async function swapSeats(
   code: string,
   fromSeat: SeatIndex,
@@ -650,9 +790,6 @@ export async function swapSeats(
   });
 }
 
-/**
- * Host action: randomly shuffle seated players across the 4 seats to form random teams.
- */
 export async function shuffleTeams(code: string): Promise<void> {
   const db = getFirebaseDb();
   await runTransaction(ref(db, `rooms/${code}`), (current) => {
@@ -669,8 +806,6 @@ export async function shuffleTeams(code: string): Promise<void> {
     const occupiedCount = seats.filter(Boolean).length;
     if (occupiedCount < 2) return current;
 
-    // Fisher-Yates shuffle across all 4 slots (or occupied slots when 4 players)
-    // Retry up to 4 times so the shuffle visibly changes at least one seat!
     const beforeSig = seats.map((s) => s?.uid ?? "").join("|");
     let shuffled = [...seats];
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -701,6 +836,8 @@ export async function updateRoomSettings(
 
 export async function startMatch(code: string): Promise<void> {
   const db = getFirebaseDb();
+  await remove(ref(db, `publicQueue/${code}`)).catch(() => {});
+
   await runTransaction(ref(db, `rooms/${code}`), (current) => {
     const room = normalizeRoomData(current as RoomData | null);
     if (!room) return current;
@@ -718,6 +855,8 @@ export async function startMatch(code: string): Promise<void> {
       scores: { A: 0, B: 0 },
       carryOverBonus: 0,
       actionSeq: 0,
+      targetScore: room.settings.targetScore ?? 10,
+      playerStats: createEmptyPlayerStats(),
       now: Date.now(),
     });
     room.updatedAt = Date.now();
@@ -866,6 +1005,24 @@ export async function sendTableEmote(
     id: `${seat}_${now}`,
     seat,
     emoteKey,
+    timestamp: now,
+  };
+  await set(ref(db, `rooms/${code}/emotes/${seat}`), emote);
+}
+
+export async function sendCustomChatMessage(
+  code: string,
+  seat: SeatIndex,
+  rawText: string
+): Promise<void> {
+  const clean = rawText.trim().slice(0, 60);
+  if (!clean) return;
+  const db = getFirebaseDb();
+  const now = Date.now();
+  const emote: EmoteEvent = {
+    id: `${seat}_${now}`,
+    seat,
+    customText: clean,
     timestamp: now,
   };
   await set(ref(db, `rooms/${code}/emotes/${seat}`), emote);
